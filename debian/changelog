@@ -1,0 +1,10 @@
+ros-rolling-tf2-kdl-py (0.48.0-1trixie) trixie; urgency=high
+
+  * Split tf2_kdl and Port Python Functionality (#665 <https://github.com/ros2/geometry2/issues/665>)
+    Co-authored-by: Chris Lalancette <mailto:clalancette@gmail.com>
+    Co-authored-by: Claude Opus 5.5 <mailto:noreply@anthropic.com>
+  * Contributors: Lucas Wendland
+
+ -- "Alejandro Hernandez Cordero" <alejandro@openrobotics.org>  Wed, 23 Dec 2026 06:00:00 -0000
+
+
