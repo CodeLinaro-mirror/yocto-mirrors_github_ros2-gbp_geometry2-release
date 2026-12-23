@@ -35,7 +35,6 @@
 #include <functional>
 #include <limits>
 #include <string>
-#include <variant>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -44,8 +43,7 @@
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <geometry_msgs/msg/transform.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
-#include <rclcpp/time.hpp>
-#include <rclcpp/utilities.hpp>
+#include <rclcpp/rclcpp.hpp>
 #include <tf2/buffer_core.hpp>
 #include <tf2/exceptions.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
@@ -1735,15 +1733,6 @@ TEST(BufferCore_canTransform, invalid_arguments)
 
 }
 
-// Exposes the internal transformable request API for testing.
-class TransformableBufferCore : public tf2::BufferCore
-{
-public:
-  using tf2::BufferCore::TransformableCallback;
-  using tf2::BufferCore::TransformableRequestResult;
-  using tf2::BufferCore::addTransformableRequest;
-};
-
 struct TransformableHelper
 {
   TransformableHelper()
@@ -1752,9 +1741,15 @@ struct TransformableHelper
 
   void callback(
     tf2::TransformableRequestHandle request_handle,
-    const TransformableBufferCore::TransformableRequestResult & result)
+    const std::string & target_frame,
+    const std::string & source_frame,
+    tf2::TimePoint time,
+    tf2::TransformableResult result)
   {
     (void)request_handle;
+    (void)target_frame;
+    (void)source_frame;
+    (void)time;
     (void)result;
     called = true;
   }
@@ -1764,7 +1759,7 @@ struct TransformableHelper
 
 TEST(BufferCore_transformableCallbacks, alreadyTransformable)
 {
-  TransformableBufferCore b;
+  tf2::BufferCore b;
   TransformableHelper h;
 
   geometry_msgs::msg::TransformStamped t;
@@ -1778,36 +1773,36 @@ TEST(BufferCore_transformableCallbacks, alreadyTransformable)
     std::chrono::seconds(1) +
     std::chrono::nanoseconds(0));
 
-  TransformableBufferCore::TransformableCallback cb = std::bind(
+  tf2::BufferCore::TransformableCallback cb = std::bind(
     &TransformableHelper::callback,
     &h,
     std::placeholders::_1,
-    std::placeholders::_2);
+    std::placeholders::_2,
+    std::placeholders::_3,
+    std::placeholders::_4,
+    std::placeholders::_5);
 
-  auto request = b.addTransformableRequest(cb, "a", "b", eval_time_time_point);
-  ASSERT_TRUE(
-    std::holds_alternative<TransformableBufferCore::TransformableRequestResult>(request));
-  EXPECT_TRUE(std::get<TransformableBufferCore::TransformableRequestResult>(request).available);
-  EXPECT_FALSE(h.called);
+  EXPECT_EQ(b.addTransformableRequest(cb, "a", "b", eval_time_time_point), 0U);
 }
 
 TEST(BufferCore_transformableCallbacks, waitForNewTransform)
 {
-  TransformableBufferCore b;
+  tf2::BufferCore b;
   TransformableHelper h;
-  TransformableBufferCore::TransformableCallback cb = std::bind(
+  tf2::BufferCore::TransformableCallback cb = std::bind(
     &TransformableHelper::callback,
     &h,
     std::placeholders::_1,
-    std::placeholders::_2);
+    std::placeholders::_2,
+    std::placeholders::_3,
+    std::placeholders::_4,
+    std::placeholders::_5);
 
   tf2::TimePoint eval_time_time_point = tf2::TimePoint(
     std::chrono::seconds(10) +
     std::chrono::nanoseconds(0));
 
-  auto request = b.addTransformableRequest(cb, "a", "b", eval_time_time_point);
-  ASSERT_TRUE(std::holds_alternative<tf2::TransformableRequestHandle>(request));
-  EXPECT_GT(std::get<tf2::TransformableRequestHandle>(request), 0U);
+  EXPECT_GT(b.addTransformableRequest(cb, "a", "b", eval_time_time_point), 0U);
 
   geometry_msgs::msg::TransformStamped t;
   for (uint32_t i = 1; i <= 10; ++i) {
@@ -1827,21 +1822,22 @@ TEST(BufferCore_transformableCallbacks, waitForNewTransform)
 
 TEST(BufferCore_transformableCallbacks, waitForOldTransform)
 {
-  TransformableBufferCore b;
+  tf2::BufferCore b;
   TransformableHelper h;
-  TransformableBufferCore::TransformableCallback cb = std::bind(
+  tf2::BufferCore::TransformableCallback cb = std::bind(
     &TransformableHelper::callback,
     &h,
     std::placeholders::_1,
-    std::placeholders::_2);
+    std::placeholders::_2,
+    std::placeholders::_3,
+    std::placeholders::_4,
+    std::placeholders::_5);
 
   tf2::TimePoint eval_time_time_point = tf2::TimePoint(
     std::chrono::seconds(1) +
     std::chrono::nanoseconds(0));
 
-  auto request = b.addTransformableRequest(cb, "a", "b", eval_time_time_point);
-  ASSERT_TRUE(std::holds_alternative<tf2::TransformableRequestHandle>(request));
-  EXPECT_GT(std::get<tf2::TransformableRequestHandle>(request), 0U);
+  EXPECT_GT(b.addTransformableRequest(cb, "a", "b", eval_time_time_point), 0U);
 
   geometry_msgs::msg::TransformStamped t;
   for (uint32_t i = 10; i > 0; --i) {

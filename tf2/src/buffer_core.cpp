@@ -47,7 +47,6 @@
 #include "tf2/buffer_core.hpp"
 #include "tf2/time_cache.hpp"
 #include "tf2/exceptions.hpp"
-#include "tf2/time.hpp"
 
 #include "tf2/LinearMath/Quaternion.hpp"
 #include "tf2/LinearMath/Transform.hpp"
@@ -101,28 +100,6 @@ void fillOrWarnMessageForInvalidFrame(
 
     RCUTILS_LOG_WARN_THROTTLE(RCUTILS_STEADY_TIME, warning_interval.count(), "%s", s.c_str());
   }
-}
-
-// Whether a transformable request at time can never be satisfied, because data that old will
-// have been dropped from the cache.
-bool isTooOldToTransform(
-  const TimePoint & time, const TimePoint & latest_time, const Duration & cache_time)
-{
-  // TODO(anyone): This is incorrect, but better than nothing.  Really we want the latest time for
-  // any of the frames
-  return (latest_time != TimePointZero) && (time + cache_time < latest_time);
-}
-
-std::string tooOldToTransformError(
-  const std::string & target_frame, const std::string & source_frame,
-  const TimePoint & time, const TimePoint & latest_time, const Duration & cache_time)
-{
-  std::stringstream ss;
-  ss << "Failed to transform from [" << source_frame << "] to [" << target_frame <<
-    "]: the requested time " << displayTimePoint(time) <<
-    " is more than the cache length (" << durationToSec(cache_time) <<
-    " seconds) before the latest data at " << displayTimePoint(latest_time);
-  return ss.str();
 }
 
 }  // anonymous namespace
@@ -396,10 +373,8 @@ tf2::TF2Error BufferCore::walkToTopParent(
       break;
     }
 
-    // The extrapolation error string is only used to build error_string, so skip formatting
-    // it when the caller did not ask for one; it is expensive and failed walks are common.
     CompactFrameID parent = f.gather(
-      cache, time, error_string ? &extrapolation_error_string : nullptr,
+      cache, time, &extrapolation_error_string,
       &extrapolation_error_code);
     if (parent == 0) {
       // Just break out here... there may still be a path from source -> target
@@ -749,32 +724,6 @@ geometry_msgs::msg::VelocityStamped BufferCore::lookupVelocity(
   return velocity;
 }
 
-namespace
-{
-geometry_msgs::msg::TransformStamped toTransformStamped(
-  const tf2::Vector3 & origin, const tf2::Quaternion & rotation, const TimePoint & time,
-  const std::string & target_frame, const std::string & source_frame)
-{
-  geometry_msgs::msg::TransformStamped msg;
-  msg.transform.translation.x = origin.x();
-  msg.transform.translation.y = origin.y();
-  msg.transform.translation.z = origin.z();
-  msg.transform.rotation.x = rotation.x();
-  msg.transform.rotation.y = rotation.y();
-  msg.transform.rotation.z = rotation.z();
-  msg.transform.rotation.w = rotation.w();
-  std::chrono::nanoseconds ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-    time.time_since_epoch());
-  std::chrono::seconds s = std::chrono::duration_cast<std::chrono::seconds>(
-    time.time_since_epoch());
-  msg.header.stamp.sec = static_cast<int32_t>(s.count());
-  msg.header.stamp.nanosec = static_cast<uint32_t>(ns.count() % 1000000000ull);
-  msg.header.frame_id = target_frame;
-  msg.child_frame_id = source_frame;
-  return msg;
-}
-}  // namespace
-
 geometry_msgs::msg::TransformStamped
 BufferCore::lookupTransform(
   const std::string & target_frame, const std::string & source_frame,
@@ -784,7 +733,24 @@ BufferCore::lookupTransform(
   tf2::Vector3 origin;
   tf2::Quaternion rotation;
   lookupTransformImpl(target_frame, source_frame, time, origin, rotation, time_out);
-  return toTransformStamped(origin, rotation, time_out, target_frame, source_frame);
+  geometry_msgs::msg::TransformStamped msg;
+  msg.transform.translation.x = origin.x();
+  msg.transform.translation.y = origin.y();
+  msg.transform.translation.z = origin.z();
+  msg.transform.rotation.x = rotation.x();
+  msg.transform.rotation.y = rotation.y();
+  msg.transform.rotation.z = rotation.z();
+  msg.transform.rotation.w = rotation.w();
+  std::chrono::nanoseconds ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+    time_out.time_since_epoch());
+  std::chrono::seconds s = std::chrono::duration_cast<std::chrono::seconds>(
+    time_out.time_since_epoch());
+  msg.header.stamp.sec = static_cast<int32_t>(s.count());
+  msg.header.stamp.nanosec = static_cast<uint32_t>(ns.count() % 1000000000ull);
+  msg.header.frame_id = target_frame;
+  msg.child_frame_id = source_frame;
+
+  return msg;
 }
 
 geometry_msgs::msg::TransformStamped
@@ -889,8 +855,8 @@ void BufferCore::lookupTransformImpl(
   CompactFrameID source_id = validateFrameId("lookupTransform argument source_frame", source_frame);
 
   std::string error_string;
-  tf2::TF2Error retval = lookupTransformNoLock(
-    target_id, source_id, time, origin_out, rotation_out, time_out, &error_string);
+  TransformAccum accum;
+  tf2::TF2Error retval = walkToTopParent(accum, time, target_id, source_id, &error_string, nullptr);
   if (retval != tf2::TF2Error::TF2_NO_ERROR) {
     switch (retval) {
       case tf2::TF2Error::TF2_CONNECTIVITY_ERROR:
@@ -910,46 +876,10 @@ void BufferCore::lookupTransformImpl(
         assert(0);
     }
   }
-}
 
-// This method expects that the caller is holding frame_mutex_
-tf2::TF2Error BufferCore::lookupTransformNoLock(
-  CompactFrameID target_id, CompactFrameID source_id,
-  const TimePoint & time, tf2::Vector3 & origin_out, tf2::Quaternion & rotation_out,
-  TimePoint & time_out, std::string * error_string) const
-{
-  TransformAccum accum;
-  tf2::TF2Error retval = walkToTopParent(accum, time, target_id, source_id, error_string, nullptr);
-  if (retval == tf2::TF2Error::TF2_NO_ERROR) {
-    time_out = accum.time;
-    origin_out = accum.result_vec;
-    rotation_out = accum.result_quat;
-  }
-  return retval;
-}
-
-// This method expects that the caller is holding frame_mutex_
-bool BufferCore::tryLookupTransformNoLock(
-  CompactFrameID target_id, CompactFrameID source_id, const TimePoint & time,
-  const std::string & target_frame, const std::string & source_frame,
-  geometry_msgs::msg::TransformStamped & transform_out) const
-{
-  if (target_id == 0 || source_id == 0) {
-    return false;
-  }
-
-  TimePoint time_out;
-  tf2::Vector3 origin;
-  tf2::Quaternion rotation;
-  if (lookupTransformNoLock(
-      target_id, source_id, time, origin, rotation, time_out,
-      nullptr) != tf2::TF2Error::TF2_NO_ERROR)
-  {
-    return false;
-  }
-
-  transform_out = toTransformStamped(origin, rotation, time_out, target_frame, source_frame);
-  return true;
+  time_out = accum.time;
+  origin_out = accum.result_vec;
+  rotation_out = accum.result_quat;
 }
 
 void BufferCore::lookupTransformImpl(
@@ -1005,14 +935,6 @@ bool BufferCore::canTransformInternal(
   const TimePoint & time, std::string * error_msg) const
 {
   std::unique_lock<std::mutex> lock(frame_mutex_);
-  return canTransformNoLock(target_id, source_id, time, error_msg);
-}
-
-// This method expects that the caller is holding frame_mutex_
-bool BufferCore::canTransformNoLock(
-  CompactFrameID target_id, CompactFrameID source_id,
-  const TimePoint & time, std::string * error_msg) const
-{
   if (target_id == 0 || source_id == 0) {
     if (error_msg) {
       *error_msg = "Source or target frame is not yet defined";
@@ -1434,20 +1356,15 @@ std::string BufferCore::allFramesAsYAML() const
   return this->allFramesAsYAML(TimePointZero);
 }
 
-std::variant<TransformableRequestHandle, BufferCore::TransformableRequestResult>
-BufferCore::addTransformableRequest(
+TransformableRequestHandle BufferCore::addTransformableRequest(
   const TransformableCallback & cb,
   const std::string & target_frame,
   const std::string & source_frame,
   TimePoint time)
 {
-  TransformableRequestResult result;
-
-  // shortcut if target == source.  Like lookupTransform(), this throws if the frame is invalid.
+  // shortcut if target == source
   if (target_frame == source_frame) {
-    result.available = true;
-    result.transform = lookupTransform(target_frame, source_frame, time);
-    return result;
+    return 0;
   }
 
   // Even though we only modify transformable_requests_ at the end of the
@@ -1467,29 +1384,33 @@ BufferCore::addTransformableRequest(
   // current request will never get called.  We fix this by holding the mutex
   // across most of this method.
   std::unique_lock<std::mutex> lock(transformable_requests_mutex_);
-  // Hold frame_mutex_ so that the availability check and the lookup see the same buffer.
-  std::unique_lock<std::mutex> frame_lock(frame_mutex_);
 
   TransformableRequest req;
-  req.target_id = lookupFrameNumber(target_frame);
-  req.source_id = lookupFrameNumber(source_frame);
+  // lookupFrameNumber reads frameIDs_, which setTransform mutates under frame_mutex_.
+  // Hold frame_mutex_ here; this matches the lock order used by canTransformInternal
+  // below (transformable_requests_mutex_ -> frame_mutex_).
+  {
+    std::unique_lock<std::mutex> frame_lock(frame_mutex_);
+    req.target_id = lookupFrameNumber(target_frame);
+    req.source_id = lookupFrameNumber(source_frame);
+  }
 
   // First check if the request is already transformable.  If it is, return immediately
-  if (tryLookupTransformNoLock(
-      req.target_id, req.source_id, time, target_frame, source_frame, result.transform))
-  {
-    result.available = true;
-    return result;
+  if (canTransformInternal(req.target_id, req.source_id, time, 0)) {
+    return 0;
   }
 
   // Might not be transformable at all, ever (if it's too far in the past)
   if (req.target_id && req.source_id) {
     TimePoint latest_time;
-    getLatestCommonTime(req.target_id, req.source_id, latest_time, 0);
-    if (isTooOldToTransform(time, latest_time, cache_time_)) {
-      result.error = tooOldToTransformError(
-        target_frame, source_frame, time, latest_time, cache_time_);
-      return result;
+    // TODO(anyone): This is incorrect, but better than nothing.  Really we want the latest time for
+    // any of the frames
+    {
+      std::unique_lock<std::mutex> frame_lock(frame_mutex_);
+      getLatestCommonTime(req.target_id, req.source_id, latest_time, 0);
+    }
+    if ((latest_time != TimePointZero) && (time + cache_time_ < latest_time)) {
+      return 0xffffffffffffffffULL;
     }
   }
 
@@ -1535,50 +1456,6 @@ void BufferCore::cancelTransformableRequest(TransformableRequestHandle handle)
   }
 
   transformable_requests_.erase(remove_it, transformable_requests_.end());
-}
-
-void BufferCore::setUsingDedicatedThread(bool value)
-{
-  using_dedicated_thread_ = value;
-}
-
-bool BufferCore::isUsingDedicatedThread() const
-{
-  return using_dedicated_thread_;
-}
-
-CompactFrameID BufferCore::_lookupFrameNumber(const std::string & frameid_str) const
-{
-  return lookupFrameNumber(frameid_str);
-}
-
-CompactFrameID BufferCore::_lookupOrInsertFrameNumber(const std::string & frameid_str)
-{
-  return lookupOrInsertFrameNumber(frameid_str);
-}
-
-tf2::TF2Error BufferCore::_getLatestCommonTime(
-  CompactFrameID target_frame, CompactFrameID source_frame,
-  TimePoint & time, std::string * error_string) const
-{
-  std::unique_lock<std::mutex> lock(frame_mutex_);
-  return getLatestCommonTime(target_frame, source_frame, time, error_string);
-}
-
-CompactFrameID BufferCore::_validateFrameId(
-  const char * function_name_arg,
-  const std::string & frame_id) const
-{
-  // validateFrameId reads frameIDs_, which setTransform mutates under
-  // frame_mutex_. Hold the mutex so callers (e.g. tf2_py
-  // getLatestCommonTime) cannot race an insertion.
-  std::unique_lock<std::mutex> lock(frame_mutex_);
-  return validateFrameId(function_name_arg, frame_id);
-}
-
-tf2::Duration BufferCore::getCacheLength()
-{
-  return cache_time_;
 }
 
 // backwards compatibility for tf methods
@@ -1628,7 +1505,10 @@ void BufferCore::testTransformableRequests()
   {
     TransformableCallback cb;
     TransformableRequestHandle request_handle;
-    TransformableRequestResult result;
+    std::string target_frame;
+    std::string source_frame;
+    TimePoint time;
+    TransformableResult result;
   };
   std::vector<PendingCallback> pending;
 
@@ -1638,15 +1518,12 @@ void BufferCore::testTransformableRequests()
     while (i < transformable_requests_.size()) {
       TransformableRequest & req = transformable_requests_[i];
 
-      bool do_cb = false;
-      TransformableRequestResult result;
+      // One or both of the frames may not have existed when the request was originally made.
+      // lookupFrameNumber and getLatestCommonTime read frameIDs_/frames_, which setTransform
+      // mutates under frame_mutex_. Hold it for those reads (canTransformInternal below
+      // takes the mutex itself, so this scope ends first).
       {
-        // Hold frame_mutex_ so that the availability check and the lookup for this request
-        // see the same buffer.  It is taken per request rather than across the loop so that
-        // other users of the buffer are not blocked while many requests are pending.
         std::unique_lock<std::mutex> frame_lock(frame_mutex_);
-
-        // One or both of the frames may not have existed when the request was originally made.
         if (req.target_id == 0) {
           req.target_id = lookupFrameNumber(req.target_string);
         }
@@ -1654,22 +1531,23 @@ void BufferCore::testTransformableRequests()
         if (req.source_id == 0) {
           req.source_id = lookupFrameNumber(req.source_string);
         }
+      }
 
-        TimePoint latest_time;
+      TimePoint latest_time;
+      bool do_cb = false;
+      TransformableResult result = TransformAvailable;
+      // TODO(anyone): This is incorrect, but better than nothing.
+      // Really we want the latest time for any of the frames.
+      {
+        std::unique_lock<std::mutex> frame_lock(frame_mutex_);
         getLatestCommonTime(req.target_id, req.source_id, latest_time, 0);
-        if (isTooOldToTransform(req.time, latest_time, cache_time_)) {
-          do_cb = true;
-          result.error = tooOldToTransformError(
-            lookupFrameString(req.target_id), lookupFrameString(req.source_id), req.time,
-            latest_time, cache_time_);
-        } else if (canTransformNoLock(req.target_id, req.source_id, req.time, nullptr)) {
-          // Most pending requests are not ready on any given update, so only compute the
-          // transform once the cheaper check passes.  Both happen under the same lock.
-          do_cb = tryLookupTransformNoLock(
-            req.target_id, req.source_id, req.time,
-            lookupFrameString(req.target_id), lookupFrameString(req.source_id), result.transform);
-          result.available = do_cb;
-        }
+      }
+      if ((latest_time != TimePointZero) && (req.time + cache_time_ < latest_time)) {
+        do_cb = true;
+        result = TransformFailure;
+      } else if (canTransformInternal(req.target_id, req.source_id, req.time, 0)) {
+        do_cb = true;
+        result = TransformAvailable;
       }
 
       if (do_cb) {
@@ -1684,7 +1562,17 @@ void BufferCore::testTransformableRequests()
         }
 
         if (cb) {
-          pending.push_back({std::move(cb), req.request_handle, std::move(result)});
+          std::string target_frame_str;
+          std::string source_frame_str;
+          {
+            std::unique_lock<std::mutex> frame_lock(frame_mutex_);
+            target_frame_str = lookupFrameString(req.target_id);
+            source_frame_str = lookupFrameString(req.source_id);
+          }
+          pending.push_back(
+            {std::move(cb), req.request_handle,
+              target_frame_str, source_frame_str,
+              req.time, result});
         }
 
         // Swap with the last element and pop to remove in O(1).
@@ -1701,7 +1589,7 @@ void BufferCore::testTransformableRequests()
 
   // Invoke callbacks without holding any mutex to prevent lock-order inversions.
   for (auto & p : pending) {
-    p.cb(p.request_handle, p.result);
+    p.cb(p.request_handle, p.target_frame, p.source_frame, p.time, p.result);
   }
 }
 
