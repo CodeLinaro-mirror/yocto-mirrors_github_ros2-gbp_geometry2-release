@@ -51,28 +51,22 @@ class TransformStampedFuture : public std::shared_future<geometry_msgs::msg::Tra
 
 public:
   /// Constructor
-  explicit TransformStampedFuture(BaseType && future) noexcept
-  : BaseType(std::move(future)) {}
+  TF2_ROS_PUBLIC
+  explicit TransformStampedFuture(BaseType && future) noexcept;
 
   /// Copy constructor
-  TransformStampedFuture(const TransformStampedFuture & ts_future) noexcept
-  : BaseType(ts_future),
-    handle_(ts_future.handle_) {}
+  TF2_ROS_PUBLIC
+  TransformStampedFuture(const TransformStampedFuture & ts_future) noexcept;
 
   /// Move constructor
-  TransformStampedFuture(TransformStampedFuture && ts_future) noexcept
-  : BaseType(std::move(ts_future)),
-    handle_(std::move(ts_future.handle_)) {}
+  TF2_ROS_PUBLIC
+  TransformStampedFuture(TransformStampedFuture && ts_future) noexcept;
 
-  void setHandle(const tf2::TransformableRequestHandle handle)
-  {
-    handle_ = handle;
-  }
+  TF2_ROS_PUBLIC
+  void setHandle(const tf2::TransformableRequestHandle handle);
 
-  tf2::TransformableRequestHandle getHandle() const
-  {
-    return handle_;
-  }
+  TF2_ROS_PUBLIC
+  tf2::TransformableRequestHandle getHandle() const;
 
 private:
   tf2::TransformableRequestHandle handle_ {};
@@ -92,13 +86,19 @@ public:
   ~AsyncBufferInterface() = default;
 
   /** \brief Wait for a transform between two frames to become available.
+   *
+   * The timeout is measured by a timer from the CreateTimerInterface, so it only fires
+   * while the node owning that timer is being spun. Calling get() on the returned future
+   * without that, e.g. from a callback on the only executor thread, blocks until the transform
+   * arrives. To bound the wait in that case, check future.wait_for() first.
+   *
    * \param target_frame The frame into which to transform.
    * \param source_frame The frame from which to transform.
    * \param time The time at which to transform.
    * \param timeout Duration after which waiting will be stopped.
    * \param callback The function to be called when the transform becomes available or a timeout
    *   occurs. In the case of timeout, an exception will be set on the future.
-   * \return A future to the requested transform. If a timeout occurs a `tf2::LookupException`
+   * \return A future to the requested transform. If a timeout occurs a `tf2::TimeoutException`
    *    will be set on the future.
    */
   TF2_ROS_PUBLIC

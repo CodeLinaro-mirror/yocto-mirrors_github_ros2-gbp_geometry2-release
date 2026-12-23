@@ -2,9 +2,23 @@
 Changelog for package tf2_geometry_msgs
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-0.45.13 (2026-12-23)
---------------------
-* Keep do_transform_vector3 from zeroing the transform's translation (`#1008 <https://github.com/ros2/geometry2/issues/1008>`_) (`#1048 <https://github.com/ros2/geometry2/issues/1048>`_)
+0.48.0 (2026-12-23)
+-------------------
+* transform polygone: Do not clear poly_in before transforming points (`#697 <https://github.com/ros2/geometry2/issues/697>`_)
+  * do not clear poly_in before transforming points
+  * fix test
+  * Transform Polygon points in place and extend in-place tests.
+  Resize poly_out and transform each point directly into it instead of
+  building a temporary vector and copying it.  This is safe when poly_in
+  and poly_out are the same object, since the Point32 doTransform reads
+  its input fully before writing.
+  Extend the in-place Polygon test to two points and add an in-place
+  PolygonStamped test.
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+  ---------
+  Co-authored-by: Chris Lalancette <clalancette@gmail.com>
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Keep do_transform_vector3 from zeroing the transform's translation (`#1008 <https://github.com/ros2/geometry2/issues/1008>`_)
   do_transform_vector3() dropped the translation by setting it to zero on
   the TransformStamped it was given, so the caller's transform lost its
   translation. Using the same transform afterwards, for example with
@@ -12,23 +26,38 @@ Changelog for package tf2_geometry_msgs
   transform, then gave wrong results.
   Build the matrix from the rotation alone instead, and add a test that
   checks the transform is unchanged and still translates a point.
-  (cherry picked from commit 21b44e814389474e30cbf76d108657fae3f440ed)
-  Co-authored-by: Rahul Seervi <156231451+Rahul-cs50@users.noreply.github.com>
-* Contributors: mergify[bot]
+* Contributors: Markus Weber, Rahul Seervi
 
-0.45.12 (2026-12-08)
---------------------
+0.47.0 (2026-12-09)
+-------------------
+* Remove unused ROS 1 launch files (`#1018 <https://github.com/ros2/geometry2/issues/1018>`_)
+* Remove custom ament_cppcheck usage. (`#1005 <https://github.com/ros2/geometry2/issues/1005>`_)
+  ament_cppcheck has been effectively dead since 2022, when it was disabled for
+  the 2.x versions having very long scan times.  We haven't seemed to miss it
+  in the intervening 4 years, so I think it is time to stop using it at all.
+  Remove the custom ament_cppcheck setup in this repository.
+* Contributors: Alejandro Hernández Cordero, Chris Lalancette
 
-0.45.11 (2026-12-07)
---------------------
+0.46.5 (2026-10-23)
+-------------------
+* Delete old-style ament_export_include_directories() and ament_export_libraries() calls (`#996 <https://github.com/ros2/geometry2//issues/996>`_)
+* Contributors: Francois Gonothi Toure
 
-0.45.10 (2026-09-15)
---------------------
-
-0.45.9 (2026-07-28)
+0.46.4 (2026-09-15)
 -------------------
 
-0.45.8 (2026-07-14)
+0.46.3 (2026-07-28)
+-------------------
+
+0.46.2 (2026-07-14)
+-------------------
+* use C++ 20 in default. (`#953 <https://github.com/ros2/geometry2/issues/953>`_)
+* Contributors: Tomoya Fujita
+
+0.46.1 (2026-06-29)
+-------------------
+
+0.46.0 (2026-05-07)
 -------------------
 
 0.45.7 (2026-04-09)

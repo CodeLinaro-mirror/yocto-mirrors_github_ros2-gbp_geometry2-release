@@ -1,12 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(tf2_kdl)
 
-# Default to C++17
-if(NOT CMAKE_CXX_STANDARD)
-  set(CMAKE_CXX_STANDARD 17)
-  set(CMAKE_CXX_STANDARD_REQUIRED ON)
-endif()
-
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic -Wnon-virtual-dtor -Woverloaded-virtual)
 endif()
@@ -19,9 +13,6 @@ find_package(Eigen3 REQUIRED)
 find_package(orocos_kdl REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
-
-ament_python_install_package(${PROJECT_NAME}
-     PACKAGE_DIR src/${PROJECT_NAME})
 
 add_library(tf2_kdl INTERFACE)
 target_link_libraries(tf2_kdl INTERFACE
@@ -38,17 +29,14 @@ install(TARGETS tf2_kdl EXPORT export_tf2_kdl)
 
 install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 
-# TODO(ahcorde): Port python once https://github.com/ros2/orocos_kinematics_dynamics/pull/4 is merged
-# install(PROGRAMS scripts/test.py
-#     DESTINATION lib/${PROJECT_NAME}
-# )
-
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(ament_cmake_ros_core REQUIRED)
   find_package(rclcpp REQUIRED)
 
   ament_add_gtest(test_kdl test/test_tf2_kdl.cpp)
   target_link_libraries(test_kdl
+    ament_cmake_ros_core::ament_ros_defaults
     Eigen3::Eigen
     tf2_kdl
     rclcpp::rclcpp
@@ -57,9 +45,6 @@ if(BUILD_TESTING)
     #   tf2_ros::tf2_ros
   )
 endif()
-
-# Export old-style CMake variables
-ament_export_include_directories("include/${PROJECT_NAME}")
 
 # Export modern CMake targets
 ament_export_targets(export_tf2_kdl)

@@ -2,22 +2,37 @@
 Changelog for package geometry2
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-0.45.13 (2026-12-23)
---------------------
+0.48.0 (2026-12-23)
+-------------------
+* Document the geometry2 metapackage with rosdoc2 (`#1086 <https://github.com/ros2/geometry2/issues/1086>`_)
+  Add a getting started guide and an overview of the geometry2 packages
+  with a "which package do I need?" guide and a dependency diagram.
+  Claude-Session: https://claude.ai/code/session_01TwQfZpRn7cjY66P7jMGHwb
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Split tf2_kdl and Port Python Functionality (`#665 <https://github.com/ros2/geometry2/issues/665>`_)
+  Co-authored-by: Chris Lalancette <clalancette@gmail.com>
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Contributors: Alejandro Hernández Cordero, Lucas Wendland
 
-0.45.12 (2026-12-08)
---------------------
-
-0.45.11 (2026-12-07)
---------------------
-
-0.45.10 (2026-09-15)
---------------------
-
-0.45.9 (2026-07-28)
+0.47.0 (2026-12-09)
 -------------------
 
-0.45.8 (2026-07-14)
+0.46.5 (2026-10-23)
+-------------------
+
+0.46.4 (2026-09-15)
+-------------------
+
+0.46.3 (2026-07-28)
+-------------------
+
+0.46.2 (2026-07-14)
+-------------------
+
+0.46.1 (2026-06-29)
+-------------------
+
+0.46.0 (2026-05-07)
 -------------------
 
 0.45.7 (2026-04-09)

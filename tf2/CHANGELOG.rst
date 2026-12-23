@@ -2,9 +2,146 @@
 Changelog for package tf2
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-0.45.13 (2026-12-23)
---------------------
-* Fix lookup/insert race in BufferCore frame maps (`#895 <https://github.com/ros2/geometry2/issues/895>`_) (`#1023 <https://github.com/ros2/geometry2/issues/1023>`_) (`#1061 <https://github.com/ros2/geometry2/issues/1061>`_)
+0.48.0 (2026-12-23)
+-------------------
+* Compute the yaw of getYaw() and getEulerYPR() out of line (`#1059 <https://github.com/ros2/geometry2/issues/1059>`_)
+  tf2::impl::getYaw() and getEulerYPR() each computed yaw from their own
+  inline copy of the same expressions.  Where the compiler fuses
+  multiplies and adds (GCC by default on aarch64, and on x86_64 with FMA,
+  e.g. -march=x86-64-v3 as on RHEL), it can round the inlined copies
+  differently, so the two returned different yaws: by an ulp away from
+  gimbal lock, and by up to about 1e-7 near it.  This failed
+  test_utils singularityGimbalLock on the aarch64 and RHEL release
+  nightlies.  Sharing one inline helper is not enough, because each
+  inlined copy is still rounded on its own.
+  Move the computation of yaw and cos(pitch) into
+  tf2::impl::yawAndCosPitch() in the tf2 library, and use it from both,
+  so that every caller gets the same rounding whatever its flags.
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Fix numerical precision issues in quaternion to RPY conversion (`#811 <https://github.com/ros2/geometry2/issues/811>`_)
+  * Fix numerical precision issues in quaternion to RPY conversion
+  Addresses numerical precision errors that occur during quaternion-to-matrix
+  conversion, particularly near gimbal lock singularities. When matrix elements
+  contain small numerical errors (around 1e-12), the atan2 function can return
+  incorrect angles, such as 45° instead of 0° for roll values.
+  Changes:
+  - Add epsilon thresholding (1e-10) to matrix elements before RPY computation
+  - Improve singularity detection to handle near-singular cases
+  - Add safety checks to prevent division by near-zero cosine values
+  - Protect atan2 calls when both arguments are very small
+  - Apply fixes to both Matrix3x3::getEulerYPR() and tf2::impl utilities
+  - Update .gitignore with comprehensive build and temporary file patterns
+  This resolves issues where tf2_echo and other tf2 tools would report
+  incorrect RPY angles due to floating-point precision limitations.
+  * Adjust numerical precision threshold to prevent test failures
+  Changes the epsilon threshold from 1e-10 to 1e-8 to be more conservative
+  and avoid interfering with legitimate small values in normal quaternion
+  conversions. The 1e-8 threshold still effectively catches the numerical
+  precision errors that cause incorrect RPY results while ensuring existing
+  tests continue to pass.
+  Analysis showed that quaternion-to-matrix conversion preserves error
+  magnitude, so a threshold of 1e-8 provides adequate safety margin above
+  typical floating-point precision errors without affecting normal operations.
+  * Fix code style issues in utils.hpp
+  - Reorder headers to follow cpplint convention (C++ system headers first)
+  - Remove trailing whitespace from empty lines
+  - Addresses cpplint and uncrustify test failures
+  * Delete .gitignore
+  * Add tests for gimbal lock scenarios and improve numerical stability in quaternion computations
+  * Create .gitignore
+  * Update .gitignore
+  * Restored gitignore
+  * Compute Euler angles without a gimbal-lock threshold
+  Replace the epsilon thresholding with a formulation that needs no
+  threshold.
+  Matrix3x3::getEulerYPR() computed the combined roll/yaw angle at gimbal
+  lock from m_el[2].y() and m_el[2].z(), which are cos(pitch) times
+  sin/cos(roll) and so are 0 there; atan2 of the rounding noise gave an
+  arbitrary angle (`#796 <https://github.com/ros2/geometry2/issues/796>`_).  Any threshold on |m_el[2].x()| trades error
+  inside the band against amplified rounding noise outside it, and the
+  right value depends on how noisy the input is.
+  Instead, take yaw from the first column and pitch from
+  atan2(-m20, hypot(m00, m10)), which is accurate at every pitch, and
+  then derive roll from the chosen yaw: row 1 of Rz(-yaw) * R is
+  (0, cos(roll), -sin(roll)) for any yaw.  At gimbal lock yaw is
+  arbitrary, but roll absorbs it, so the angles always reproduce the
+  rotation.  When the first column is exactly (0, 0, +-1), yaw is 0.
+  tf2::impl::getEulerYPR() and getYaw() returned a pitch of +-pi/4 at
+  gimbal lock and a yaw off by pi, and treated everything within 0.26
+  degrees of +-90 degrees pitch as gimbal lock.  Use the same formulation,
+  written in terms of the quaternion, so that they now match
+  Matrix3x3::getEulerYPR(), and getYaw() matches the yaw of getEulerYPR().
+  Test both implementations, and both Matrix3x3 solutions, by rebuilding
+  the rotation from the returned angles over a sweep of roll and yaw at
+  and near +-90 degrees pitch, with rounding noise added to the matrix,
+  and with the quaternions from `#796 <https://github.com/ros2/geometry2/issues/796>`_.
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+  * Report yaw = 0 near gimbal lock
+  At gimbal lock only the combination of yaw and roll is determined, and
+  the yaw taken from the first column is rounding noise, so the same
+  rotation could give different angles depending on how its matrix or
+  quaternion was computed.
+  Report yaw = 0, with roll carrying the combined angle, whenever
+  cos(pitch) is below 1e-9.  Roll is still derived from the chosen yaw, so
+  this changes the rotation by at most twice the tolerance; the tolerance
+  only decides how much rounding error still gives the same angles.  Use
+  the same rule in Matrix3x3::getEulerYPR(), tf2::impl::getEulerYPR() and
+  getYaw(), so that they keep agreeing.
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+  ---------
+  Co-authored-by: Roman Wu <me@romanwu.com>
+  Co-authored-by: Alejandro Hernández Cordero <ahcorde@gmail.com>
+  Co-authored-by: Chris Lalancette <clalancette@gmail.com>
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Add regression test for lost extrapolation error (`#600 <https://github.com/ros2/geometry2/issues/600>`_) (`#1044 <https://github.com/ros2/geometry2/issues/1044>`_)
+  Looking up a transform between two sibling frames, where only the
+  source side is stale, must report the extrapolation error instead of
+  returning a transform that was never computed. This covers the fix
+  from `#601 <https://github.com/ros2/geometry2/issues/601>`_.
+  Closes `#603 <https://github.com/ros2/geometry2/issues/603>`_
+* Contributors: Chris Lalancette, Patrick Roncagliolo, Roman Wu
+
+0.47.0 (2026-12-09)
+-------------------
+* Look up the transform atomically when a transformable request is ready (`#1034 <https://github.com/ros2/geometry2/issues/1034>`_)
+  BufferCore decided that a transformable request was ready with
+  canTransformInternal(), and tf2_ros::Buffer::waitForTransform then
+  fetched the transform with a separate lookupTransform() call.  Each call
+  took frame_mutex\_ independently, so the buffer could be cleared in
+  between (e.g. on a time jump backwards).  The lookup would then throw,
+  either out of waitForTransform() or, for a request that became ready
+  later, out of setTransform() on the listener thread, leaving the future
+  unsatisfied.
+  BufferCore now performs the lookup itself while holding frame_mutex\_, so
+  availability and the delivered transform always come from the same state
+  of the buffer.  The separate short frame_mutex\_ holds around
+  lookupFrameNumber() and getLatestCommonTime() in
+  testTransformableRequests() and addTransformableRequest() are folded
+  into that hold.  In testTransformableRequests() the lock is taken once
+  per request rather than across the whole loop, so that other users of
+  the buffer are not blocked for the duration of the loop when many
+  requests are pending.  Within that hold, the cheaper canTransform walk
+  runs first and the full lookup only runs once it passes, since most
+  pending requests are not ready on any given update.
+  To deliver the transform, the transformable request API, which is only
+  meant for tf2_ros::Buffer, is reworked:
+  * TransformableCallback now receives a TransformableRequestResult holding
+  whether the transform is available, the transform itself, and why it
+  will never be available otherwise.
+  * addTransformableRequest() returns either the handle of the queued
+  request, or the result if it could be decided immediately.  This
+  replaces the 0 and 0xffffffffffffffff sentinel handles.
+  * The tf2::TransformableResult enum is removed.
+  * addTransformableRequest(), cancelTransformableRequest() and their types
+  are now protected, since they were already documented as internal use
+  only.  The tests access them through small subclasses.
+  tf2_ros::Buffer::waitForTransform uses the delivered transform and no
+  longer calls lookupTransform() itself.  When a request can never be
+  satisfied because it is older than the cache allows, its LookupException
+  now says why, rather than only naming the frames.  The handle stored in
+  TransformStampedFuture for requests decided immediately is unchanged.
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Fix lookup/insert race in BufferCore frame maps (`#895 <https://github.com/ros2/geometry2/issues/895>`_) (`#1023 <https://github.com/ros2/geometry2/issues/1023>`_)
   canTransform, the fixed-frame lookupTransformImpl overload,
   lookupVelocity, addTransformableRequest and testTransformableRequests
   read frameIDs\_, frames\_ and frameIDs_reverse\_ without holding
@@ -19,28 +156,53 @@ Changelog for package tf2
   setTransform still calls testTransformableRequests only after
   releasing frame_mutex\_.
   Fixes `#895 <https://github.com/ros2/geometry2/issues/895>`_
-  (cherry picked from commit aaeac8181b168429e1cc03e25c7bb68a50a58349)
-  Co-authored-by: SIDDARTHA REDDY <75976672+SIDDARTHAREDDY8@users.noreply.github.com>
-* Contributors: mergify[bot]
+* Skip formatting unused extrapolation error strings in walkToTopParent (`#1024 <https://github.com/ros2/geometry2/issues/1024>`_)
+  walkToTopParent always passed a string into the cache lookup to collect
+  the extrapolation error message, even when its own caller did not ask
+  for an error string.  That message is built with a std::stringstream on
+  every failed lookup, and is only ever used to fill in error_string.
+  Failed walks are common: every pending transformable request is
+  re-tested on each setTransform(), and canTransform() is often called
+  for transforms that are not available yet.  In an optimized build with
+  1000 pending requests, skipping the unused message reduces the cost of
+  testTransformableRequests() by about 10x (0.8 us to 0.08 us per request).
+  Also add a test checking that the extrapolation message is still
+  reported when it is requested.
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Remove custom ament_cppcheck usage. (`#1005 <https://github.com/ros2/geometry2/issues/1005>`_)
+  ament_cppcheck has been effectively dead since 2022, when it was disabled for
+  the 2.x versions having very long scan times.  We haven't seemed to miss it
+  in the intervening 4 years, so I think it is time to stop using it at all.
+  Remove the custom ament_cppcheck setup in this repository.
+* Contributors: Chris Lalancette, SIDDARTHA REDDY
 
-0.45.12 (2026-12-08)
---------------------
+0.46.5 (2026-10-23)
+-------------------
+* Delete old-style ament_export_include_directories() and ament_export_libraries() calls (`#996 <https://github.com/ros2/geometry2//issues/996>`_)
+* Contributors: Francois Gonothi Toure
 
-0.45.11 (2026-12-07)
---------------------
+0.46.4 (2026-09-15)
+-------------------
+* Fix ABBA deadlock between waitForTransform and testTransformableRequests (`#982 <https://github.com/ros2/geometry2/issues/982>`_)
+* Contributors: Alireza Moayyedi
 
-0.45.10 (2026-09-15)
---------------------
-* Fix ABBA deadlock between waitForTransform and testTransformableRequests (`#982 <https://github.com/ros2/geometry2/issues/982>`_) (`#987 <https://github.com/ros2/geometry2/issues/987>`_)
-* Contributors: mergify[bot]
-
-0.45.9 (2026-07-28)
+0.46.3 (2026-07-28)
 -------------------
 
-0.45.8 (2026-07-14)
+0.46.2 (2026-07-14)
 -------------------
-* Cleanup headers (`#928 <https://github.com/ros2/geometry2/issues/928>`_) (`#943 <https://github.com/ros2/geometry2/issues/943>`_)
-* Contributors: mergify[bot]
+* use C++ 20 in default. (`#953 <https://github.com/ros2/geometry2/issues/953>`_)
+* Contributors: Tomoya Fujita
+
+0.46.1 (2026-06-29)
+-------------------
+* Optimize header includes (`#952 <https://github.com/ros2/geometry2/issues/952>`_)
+* Move implementation from hpp to cpp (`#951 <https://github.com/ros2/geometry2/issues/951>`_)
+* Cleanup headers (`#928 <https://github.com/ros2/geometry2/issues/928>`_)
+* Contributors: Alejandro Hernández Cordero
+
+0.46.0 (2026-05-07)
+-------------------
 
 0.45.7 (2026-04-09)
 -------------------
