@@ -1,6 +1,6 @@
 <package format="2">
   <name>tf2_kdl_py</name>
-  <version>0.48.0</version>
+  <version>0.48.1</version>
   <description>
     PyKDL bindings for tf2
   </description>
@@ -24,6 +24,8 @@
   <test_depend>rclpy</test_depend>
   <test_depend>rmw_test_fixture_implementation</test_depend>
   <test_depend>tf2_geometry_msgs</test_depend>
+
+  <conflict version_lt="0.48.0">tf2_kdl</conflict>
 
   <export>
     <build_type>ament_python</build_type>
